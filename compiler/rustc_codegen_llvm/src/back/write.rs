@@ -1150,6 +1150,24 @@ pub(crate) fn codegen(
                     config.verify_llvm_ir,
                 );
 
+                // LLVM truncates and rewrites existing files, so the `.dwo` goes to a fresh
+                // temporary file first. Renaming it to the path the object refers to replaces any
+                // file there, which may be hard-linked into the incremental cache, without
+                // writing to it.
+                let dwo_out = dwo_out.map(|dwo_out| {
+                    let path = cgcx
+                        .output_filenames
+                        .split_dwarf_path(cgcx.split_debuginfo, cgcx.split_dwarf_kind, &module.name)
+                        .unwrap();
+                    if path != dwo_out
+                        && let Err(err) = fs::rename(&dwo_out, &path)
+                    {
+                        let write_output = LlvmError::WriteOutput { path: &path };
+                        dcx.emit_fatal(WithLlvmError(write_output, err.to_string()));
+                    }
+                    path
+                });
+
                 (Some(obj_out), dwo_out)
             }
 

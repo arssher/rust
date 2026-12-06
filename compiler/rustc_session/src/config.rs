@@ -1047,23 +1047,32 @@ impl OutputFilenames {
 
     /// Like `temp_path`, but specifically for dwarf objects.
     pub fn temp_path_dwo_for_cgu(&self, codegen_unit_name: &str) -> PathBuf {
-        let p = self.temp_path_ext_for_cgu(DWARF_OBJECT_EXT, codegen_unit_name);
-        if let Some(dwo_out) = &self.explicit_dwo_out_directory {
-            let mut o = dwo_out.clone();
-            o.push(p.file_name().unwrap());
-            o
-        } else {
-            p
+        self.in_dwo_out_directory(self.temp_path_ext_for_cgu(DWARF_OBJECT_EXT, codegen_unit_name))
+    }
+
+    fn in_dwo_out_directory(&self, path: PathBuf) -> PathBuf {
+        match &self.explicit_dwo_out_directory {
+            Some(dwo_out) => dwo_out.join(path.file_name().unwrap()),
+            None => path,
         }
     }
 
     /// Like `temp_path`, but also supports things where there is no corresponding
     /// OutputType, like noopt-bitcode or lto-bitcode.
     pub fn temp_path_ext_for_cgu(&self, ext: &str, codegen_unit_name: &str) -> PathBuf {
+        self.path_ext_for_cgu(ext, codegen_unit_name, self.invocation_temp.as_deref())
+    }
+
+    fn path_ext_for_cgu(
+        &self,
+        ext: &str,
+        codegen_unit_name: &str,
+        invocation_temp: Option<&str>,
+    ) -> PathBuf {
         let mut extension = codegen_unit_name.to_string();
 
         // Append `.{invocation_temp}` to ensure temporary files are unique.
-        if let Some(rng) = &self.invocation_temp {
+        if let Some(rng) = invocation_temp {
             extension.push('.');
             extension.push_str(rng);
         }
@@ -1106,7 +1115,10 @@ impl OutputFilenames {
         cgu_name: &str,
     ) -> Option<PathBuf> {
         let obj_out = self.temp_path_for_cgu(OutputType::Object, cgu_name);
-        let dwo_out = self.temp_path_dwo_for_cgu(cgu_name);
+        // Unlike `temp_path_dwo_for_cgu`, this doesn't vary between invocations: objects reused
+        // from the incremental cache keep referring to it in later sessions.
+        let dwo_out =
+            self.in_dwo_out_directory(self.path_ext_for_cgu(DWARF_OBJECT_EXT, cgu_name, None));
         match (split_debuginfo_kind, split_dwarf_kind) {
             (SplitDebuginfo::Off, SplitDwarfKind::Single | SplitDwarfKind::Split) => None,
             // Single mode doesn't change how DWARF is emitted, but does add Split DWARF attributes
