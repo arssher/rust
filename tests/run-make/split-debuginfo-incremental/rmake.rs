@@ -14,6 +14,7 @@
 //@ ignore-backends: gcc
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -30,7 +31,10 @@ mod a {
 }
 mod b {
     #[inline(never)]
-    pub fn b() -> u32 { VALUE }
+    pub fn b() -> u32 {
+        let value_VALUE = VALUE;
+        value_VALUE
+    }
 }
 mod c {
     #[inline(never)]
@@ -50,7 +54,7 @@ struct Setup {
 
 impl Setup {
     /// Compiles `main.rs` with `b::b()` returning `value`. Changing it recompiles only the CGU of
-    /// `mod b`.
+    /// `mod b`, and changes its `.dwo`, which has the name of the local variable.
     fn compile(&self, value: u32) {
         rfs::write("main.rs", SOURCE.replace("VALUE", &value.to_string()));
         let mut rustc = rustc();
@@ -110,20 +114,30 @@ impl Setup {
         for path in self.dwo_files() {
             let link = Path::new("links").join(path.file_name().unwrap());
             std::fs::hard_link(&path, &link).unwrap();
-            links.insert(link, rfs::read(&path));
+            let contents = rfs::read(&path);
+            links.insert(path, (link, contents));
         }
         self.compile(3);
         self.check_dwo_references();
         assert_eq!(self.dwo_files().len(), dwo_count);
-        for (link, contents) in links {
-            assert!(rfs::read(&link) == contents, "{} was written through", link.display());
+        for (path, (link, contents)) in &links {
+            assert!(rfs::read(link) == *contents, "{} was written through", path.display());
         }
+        // Unless the session gave some CGU a `.dwo` with new contents and reused others, the check
+        // above proves nothing.
+        assert!(links.iter().any(|(path, (_, contents))| rfs::read(path) != *contents));
+        assert!(links.iter().any(|(path, (link, _))| same_file(path, link)));
 
         // Nothing changed, so this session reuses every CGU.
         self.compile(3);
         self.check_dwo_references();
         assert_eq!(self.dwo_files().len(), dwo_count);
     }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (a, b) = (rfs::metadata(a), rfs::metadata(b));
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
 }
 
 fn load_dwarf(path: &Path, file_type: DwarfFileType) -> gimli::Dwarf<EndianRcSlice<RunTimeEndian>> {
