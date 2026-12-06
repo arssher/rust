@@ -905,6 +905,9 @@ fn execute_copy_from_cache_work_item(
 
     let dwarf_object =
         module.source.saved_files.get("dwo").as_ref().and_then(|saved_dwarf_object_file| {
+            // This path is the same in every session, so the previous session's `.dwo` may still
+            // be there, hard-linked into the incremental cache. `link_or_copy` replaces it rather
+            // than writing to it.
             let dwarf_obj_out = cgcx
                 .output_filenames
                 .split_dwarf_path(cgcx.split_debuginfo, cgcx.split_dwarf_kind, &module.name)
